@@ -1,0 +1,1 @@
+{ "name": "tex-images", "version": "0.1.0", "description": "Draws display math ($$...$$, \\[...\\]) in assistant replies as images on kitty-graphics terminals" }
