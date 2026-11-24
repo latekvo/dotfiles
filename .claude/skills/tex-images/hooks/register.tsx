@@ -1,129 +1,186 @@
-import type { Register } from 'claude-code'
+import type { Register, RenderChildren } from 'claude-code'
 
-type Segment = { kind: 'md'; text: string } | { kind: 'math'; tex: string; source: string }
-type Rendered = { png: string; cols: number; rows: number } | { error: string }
+import { escapeMarkdown, type FlowItem, type Piece, replaceInlineMath, splitBlocks, splitDisplay } from './parse'
+import { texToUnicode } from './unicode'
 
-const OPENERS = new Map([
-  ['$$', '$$'],
-  ['\\[', '\\]'],
-])
+type Rendered = { png: string; cols: number; rows: number } | { tooTall: true } | { error: string }
+type Formula = { tex: string; display: boolean }
 
-// Splits markdown into text and display-math blocks, leaving fenced code alone.
-// A block is a whole line `$$...$$` / `\[...\]`, or a line holding only the
-// opener followed by lines up to one ending in the closer.
-function split(text: string): Segment[] {
-  const out: Segment[] = []
-  const md: string[] = []
-  const flush = () => {
-    if (md.length) out.push({ kind: 'md', text: md.join('\n') })
-    md.length = 0
-  }
-  const lines = text.split('\n')
-  let fence: string | null = null
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
-    const fenceMark = line.match(/^\s*(```|~~~)/)?.[1]
-    if (fenceMark && (fence === null || fence === fenceMark)) {
-      fence = fence === null ? fenceMark : null
-      md.push(line)
-      continue
-    }
-    const trimmed = line.trim()
-    const open = fence === null ? [...OPENERS.keys()].find(o => trimmed.startsWith(o)) : undefined
-    if (!open) {
-      md.push(line)
-      continue
-    }
-    const close = OPENERS.get(open)!
-    const isOneLine = trimmed.length > open.length + close.length && trimmed.endsWith(close)
-    if (trimmed !== open && !isOneLine) {
-      md.push(line)
-      continue
-    }
-    let body = trimmed.slice(open.length)
-    let end = i
-    // TeX forbids a blank line inside display math, so an unclosed opener ends there.
-    while (!body.trimEnd().endsWith(close) && end + 1 < lines.length && lines[end + 1]!.trim())
-      body += '\n' + lines[++end]
-    if (!body.trimEnd().endsWith(close)) {
-      md.push(line)
-      continue
-    }
-    const tex = body.trimEnd().slice(0, -close.length).trim()
-    if (!tex) {
-      md.push(line)
-      continue
-    }
-    flush()
-    out.push({ kind: 'math', tex, source: lines.slice(i, end + 1).join('\n') })
-    i = end
-  }
-  flush()
-  return out
-}
+const PROMPT = [
+  'This terminal draws LaTeX in your replies as images. Write a formula that stands alone as display math:',
+  '`$$` on its own line, the LaTeX, then `$$` on its own line. Write math inside a sentence as `$...$`.',
+  'Prefer LaTeX over ASCII or Unicode approximations of formulas, and keep math meant to render out of code spans.',
+].join(' ')
+
+// Claude Code's own reply bullet and inline-code color.
+const BULLET = '⏺'
+const CODE_COLOR = '#afd7ff'
 
 const cache = new Map<string, Rendered>()
 
 export const register: Register = on => {
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    if (!e.surfaces.includes('terminal')) return composed
+    return { sections: [...composed.sections, { id: 'tex-images:math', text: PROMPT, scope: 'session' }] }
+  })
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.isSummary) return next(e)
-    const segments = split(e.props.text)
-    if (!segments.some(s => s.kind === 'math')) return next(e)
+    const segments = splitDisplay(e.props.text).map(s =>
+      s.kind === 'math' ? s : { ...s, blocks: splitBlocks(s.text) },
+    )
+    const formulas = segments.flatMap((s): Formula[] =>
+      s.kind === 'math'
+        ? [{ tex: s.tex, display: true }]
+        : s.blocks.flatMap(b =>
+            b.kind === 'flow'
+              ? b.items.flatMap(it => it.pieces.flatMap(p => (p.kind === 'math' ? [{ tex: p.tex, display: false }] : [])))
+              : [],
+          ),
+    )
+    const hasRawMath = segments.some(
+      s => s.kind === 'md' && s.blocks.some(b => b.kind === 'raw' && replaceInlineMath(b.text, () => '') !== b.text),
+    )
+    if (!formulas.length && !hasRawMath) return next(e)
 
-    // Assistant text is indented two columns under the reply bullet.
-    const maxCols = Math.min(255, Math.max(8, (e.viewport?.columns ?? 80) - 4))
-    const key = (tex: string) => `${maxCols}\0${tex}`
-    const missing = [
-      ...new Set(segments.flatMap(s => (s.kind === 'math' && !cache.has(key(s.tex)) ? [s.tex] : []))),
-    ]
+    // Assistant text sits two columns in from the reply bullet.
+    const width = Math.max(10, (e.viewport?.columns ?? 80) - 2)
+    const maxCols = Math.min(255, width - 2)
+    const key = (f: Formula) => `${f.display ? 'D' : 'I'}${maxCols}\0${f.tex}`
+    const missing = [...new Map(formulas.filter(f => !cache.has(key(f))).map(f => [key(f), f])).values()]
     if (missing.length) {
       // A streaming reply changes the text under a pending render, abandoning
       // this dispatch; the redraw for the newer text renders again.
       const run = await $.process
-        .run(['node', `${$.plugin.root}/renderer/render.mjs`], {
+        .run(['node', `${$.plugin.root}/renderer/dist/render.mjs`], {
           stdin: JSON.stringify({ maxCols, items: missing }),
           timeoutMs: 10_000,
         })
-        .catch(() => null)
-      if (!run) return next(e)
-      if (run.exitCode !== 0) {
-        $.ui.log(`tex-images: renderer exited ${run.exitCode}: ${run.stderr.slice(0, 500)}`)
-        return next(e)
+        .catch((err: unknown) => String(err))
+      if (next.signal.aborted) return next(e)
+      let results: Rendered[] = []
+      try {
+        if (typeof run === 'string') throw new Error(run)
+        if (run.exitCode !== 0) throw new Error(`exit ${run.exitCode}: ${run.stderr.slice(0, 500)}`)
+        results = (JSON.parse(run.stdout) as { results: Rendered[] }).results
+      } catch (err) {
+        // Failures are cached too, so a broken renderer isn't rerun on every redraw.
+        $.ui.log(`tex-images: renderer failed, showing formulas as text: ${String(err)}`)
       }
-      const { results } = JSON.parse(run.stdout) as { results: Rendered[] }
-      missing.forEach((tex, i) => cache.set(key(tex), results[i] ?? { error: 'no result' }))
+      missing.forEach((f, i) => cache.set(key(f), results[i] ?? { error: 'not rendered' }))
       // Oldest first: Map iterates in insertion order.
       for (const old of cache.keys()) {
-        if (cache.size <= 500) break
+        if (cache.size <= 200) break
         cache.delete(old)
       }
     }
+    const image = (f: Formula) => {
+      const r = cache.get(key(f))
+      return r && 'png' in r ? r : null
+    }
 
-    const { Box, Image } = $.ui.resolve(e)
-    const parts = []
+    const { Box, Text, Image, Link } = $.ui.resolve(e)
     let isFirst = e.props.isFirstOfReply
-    for (const [i, s] of segments.entries()) {
-      const rendered = s.kind === 'math' ? cache.get(key(s.tex)) : undefined
-      if (s.kind === 'md' || !rendered || 'error' in rendered) {
-        const text = s.kind === 'md' ? s.text : s.source
-        if (!text.trim()) continue
-        const drawn = await next({ ...e, props: { ...e.props, text, isFirstOfReply: isFirst } })
-        // Only the block that opens a reply carries the bullet and its gutter.
+    let n = 0
+    const gutter = (drawn: RenderChildren) => {
+      const wrapped = isFirst ? drawn : <Box key={`g${n++}`} paddingLeft={2}>{drawn}</Box>
+      isFirst = false
+      return wrapped
+    }
+
+    const word = (parts: Piece[], trailingSpace: boolean) => (
+      <Box key={`w${n++}`} flexDirection="row">
+        {parts.map(p => {
+          if (p.kind === 'math') {
+            const img = image({ tex: p.tex, display: false })
+            return img ? (
+              <Image key={`i${n++}`} source={{ png: img.png }} columns={img.cols} rows={1} alt={p.source} />
+            ) : (
+              <Text key={`t${n++}`}>{texToUnicode(p.tex)}</Text>
+            )
+          }
+          const style = {
+            ...(p.bold && { weight: 'bold' as const }),
+            ...(p.italic && { italic: true }),
+            ...(p.code && { color: CODE_COLOR }),
+          }
+          return p.href ? (
+            <Link key={`l${n++}`} href={p.href} label={p.text} />
+          ) : (
+            <Text key={`t${n++}`} {...style}>
+              {p.text}
+            </Text>
+          )
+        })}
+        {trailingSpace && <Text key={`s${n++}`}> </Text>}
+      </Box>
+    )
+
+    // Words are flex children so wrapping keeps each formula whole and in line.
+    const flowRow = (item: FlowItem, lead: string, cols: number) => {
+      const words: RenderChildren[] = []
+      let parts: Piece[] = []
+      for (const p of item.pieces) {
+        if (p.kind === 'math') {
+          parts.push(p)
+          continue
+        }
+        const chunks = p.text.split(/(\s+)/)
+        chunks.forEach((chunk, i) => {
+          if (i % 2 === 1) {
+            if (parts.length) words.push(word(parts, true))
+            parts = []
+          } else if (chunk) parts.push({ ...p, text: chunk })
+        })
+      }
+      if (parts.length) words.push(word(parts, false))
+      return (
+        <Box key={`r${n++}`} flexDirection="row">
+          <Text>{lead}</Text>
+          <Box flexDirection="row" flexWrap="wrap" width={cols - lead.length}>
+            {words}
+          </Box>
+        </Box>
+      )
+    }
+
+    const parts: RenderChildren[] = []
+    for (const s of segments) {
+      if (s.kind === 'math') {
+        const img = image({ tex: s.tex, display: true })
         parts.push(
-          isFirst ? drawn : (
-            <Box key={`t${i}`} paddingLeft={2}>
-              {drawn}
-            </Box>
+          img ? (
+            gutter(
+              <Box key={`m${n++}`} marginTop={1}>
+                <Image source={{ png: img.png }} columns={img.cols} rows={img.rows} alt={s.tex} />
+              </Box>,
+            )
+          ) : (
+            gutter(await next({ ...e, props: { ...e.props, text: s.source, isFirstOfReply: isFirst } }))
           ),
         )
-        isFirst = false
         continue
       }
-      parts.push(
-        <Box key={`m${i}`} paddingLeft={2} marginTop={1}>
-          <Image source={{ png: rendered.png }} columns={rendered.cols} rows={rendered.rows} alt={s.tex} />
-        </Box>,
-      )
+      for (const b of s.blocks) {
+        if (b.kind === 'raw') {
+          const text = replaceInlineMath(b.text, tex => escapeMarkdown(texToUnicode(tex)))
+          if (text.trim()) parts.push(gutter(await next({ ...e, props: { ...e.props, text, isFirstOfReply: isFirst } })))
+          continue
+        }
+        const bullet = isFirst
+        isFirst = false
+        parts.push(
+          <Box key={`f${n++}`} flexDirection="column" marginTop={1}>
+            {b.items.map((item, i) => (
+              <Box key={`b${n++}`} flexDirection="row">
+                <Box width={2}>{bullet && i === 0 && <Text color="text">{BULLET}</Text>}</Box>
+                {flowRow(item, item.prefix, width)}
+              </Box>
+            ))}
+          </Box>,
+        )
+      }
     }
     return <Box flexDirection="column">{parts}</Box>
   })

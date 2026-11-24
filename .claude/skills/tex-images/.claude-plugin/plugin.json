@@ -1,1 +1,5 @@
-{ "name": "tex-images", "version": "0.1.0", "description": "Draws display math ($$...$$, \\[...\\]) in assistant replies as images on kitty-graphics terminals" }
+{
+  "name": "tex-images",
+  "version": "0.2.0",
+  "description": "Draws LaTeX math in replies as images on kitty-graphics terminals, and asks the model to write formulas as LaTeX"
+}
