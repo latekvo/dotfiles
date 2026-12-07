@@ -143,6 +143,7 @@ In what ships, words compete with the product: show photos and visuals instead o
 - **Only escalate** when the fork is genuinely outside your reach: product direction, naming the user owns, irreversible side effects, missing credentials. Make the call, note it in one line if load-bearing, move on.
 - **Research before asking** - "you've got all night" means hours of first-hand research (git history, filesystem, org repos, Slack) before any question. A question the history could have answered shows the research was shallow.
 - **Hedged guesses are hints** - the user's "like 8x8?" is a lead to investigate, not a spec.
+- **Membership isn't participation** - count who worked on something from their activity (commits, messages), not from org or team membership.
 - **Design is the exception** - design direction is always decided together (see Design).
 
 ## Code Review Findings
