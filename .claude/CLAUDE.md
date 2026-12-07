@@ -42,6 +42,7 @@ Done = observably proven E2E beyond doubt - static checks do not suffice.
 - Never assume your fix works without thorough verification.
 - **Done is what the user sees** - they judge by using it: the app from main, on the machine it's meant for, the page opened, the model rotated, the render looked at. They rarely read the code, so green tests, review passes or mutations are not done; working and looking right where they'll look is.
 - **Visual products verify visually** - UIs, UX flows, animations, renders: verify how it looks and feels, by rendering it and looking. Technical rigor is worthless when the product looks or feels bad.
+- **Test effort scales with risk** - a UI or presentation tweak gets one smoke run and a look, not mutation runs or a full E2E rerun per fix; over-testing has been called out as wasted wall-clock.
 - **Claims need proof too** - confidences, numbers, simulations, "this isn't recoverable", "nothing private is in there". The user acts on them, and they have prevented many past incidents, so prove them like code or mark them "unverified".
 
 ### Review Moves — scale to the change; one agent per move on a large diff
