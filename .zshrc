@@ -5,6 +5,10 @@ setopt extendedglob
 export ZSH="$HOME/.oh-my-zsh"
 export COLORTERM=truecolor
 
+if [[ "$TERM_PROGRAM" == "ghostty" ]]; then
+    export TERM=xterm-256color
+fi
+
 if [[ $(uname) == "Darwin" ]]; then
   # homebrew has to be first or things break
 	export PATH="/opt/homebrew/bin:$PATH"
@@ -49,7 +53,6 @@ ZSH_THEME="essembeh"
 
 # makes _ and - interchangeable.
 HYPHEN_INSENSITIVE="true"
-
 ENABLE_CORRECTION="false"
 COMPLETION_WAITING_DOTS="false"
 
@@ -120,6 +123,14 @@ alias atlasdev="EXPO_UNSTABLE_ATLAS=true npx expo start --no-dev"
 alias claude="claude --dangerously-skip-permissions --effort xhigh"
 alias claude-code="claude-code --dangerously-skip-permissions --effort xhigh"
 alias agy="agy --dangerously-skip-permissions"
+
+claude-gmail () {
+	CLAUDE_CONFIG_DIR="$HOME/.claude-gmail" command claude --dangerously-skip-permissions --effort xhigh "$@"
+}
+
+claude-swm () {
+	CLAUDE_CONFIG_DIR="$HOME/.claude-swm" command claude --dangerously-skip-permissions --effort xhigh "$@"
+}
 
 # kill all processes using given port
 alias killport='f(){ kill -9 $(lsof -t -i tcp:$1); }; f'

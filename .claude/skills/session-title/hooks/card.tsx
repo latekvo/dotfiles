@@ -113,7 +113,8 @@ const Card: ClientModule<Props, State> = (props, surface) => {
       }
 
       const { offset } = visible(state.text, state.cursor, width)
-      const cursor = Math.min(state.text.length, offset + event.y * width + event.x)
+      // The text starts one cell in, past the padding.
+      const cursor = Math.min(state.text.length, offset + event.y * width + Math.max(0, event.x - 1))
       surface.setState({ ...state, cursor })
     })
 
@@ -141,8 +142,8 @@ const Card: ClientModule<Props, State> = (props, surface) => {
     return (
       <Box flexDirection="column">
         {fit(props.title, props.width).map(row => (
-          <Text color="black" backgroundColor={BACKGROUND}>
-            {row}
+          <Text color="black" backgroundColor={BACKGROUND} bold>
+            {` ${row} `}
           </Text>
         ))}
       </Box>
@@ -166,14 +167,14 @@ const Card: ClientModule<Props, State> = (props, surface) => {
         const isHere = caret >= start && caret < start + row.length
 
         return isHere ? (
-          <Text color="black" backgroundColor={BACKGROUND}>
-            {padded.slice(0, caret - start)}
+          <Text color="black" backgroundColor={BACKGROUND} bold>
+            {` ${padded.slice(0, caret - start)}`}
             <Text inverse>{padded[caret - start]}</Text>
-            {padded.slice(caret - start + 1)}
+            {`${padded.slice(caret - start + 1)} `}
           </Text>
         ) : (
-          <Text color="black" backgroundColor={BACKGROUND}>
-            {padded}
+          <Text color="black" backgroundColor={BACKGROUND} bold>
+            {` ${padded} `}
           </Text>
         )
       })}

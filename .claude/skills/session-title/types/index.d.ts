@@ -7,8 +7,8 @@ declare module 'claude-code' {
     'session-title': {
       title: string | null
       transcript: string | null
-      // The load token of the row drawing the card; any other value is not the host.
-      host: StateFamily<string | null>
+      // The row whose card is being edited; no other row draws one meanwhile.
+      editor: string | null
       // Part of the card's key: bumped to remount it, closing an edit.
       epoch: number
     }

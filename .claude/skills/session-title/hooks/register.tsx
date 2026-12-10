@@ -1,4 +1,4 @@
-import { atom, memberOf, read, update } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { CardMessage } from '../types'
@@ -19,87 +19,26 @@ const ROWS = [
   'CommandOutput',
   'TurnDuration',
 ] as const
-const HOST_TIMEOUT_MS = 1000
+const RETRY_MS = 20
 const POLL_MS = 3000
 const POLL_LIMIT = 100
 
 const title = atom({ plugin: 'session-title', key: 'title' } as const, null)
 const transcript = atom({ plugin: 'session-title', key: 'transcript' } as const, null)
-const host = atom({ plugin: 'session-title', key: 'host' } as const, null)
+const editor = atom({ plugin: 'session-title', key: 'editor' } as const, null)
 const epoch = atom({ plugin: 'session-title', key: 'epoch' } as const, 0)
 
-// A host member written by an earlier load of this module never equals it.
-const LOAD = Math.random().toString(36).slice(2)
-
-type Seen = { order: number; first: number | null }
-// In first-draw order, which is transcript order.
-const rows = new Map<string, Seen>()
-let drawn = 0
-let current: string | null = null
-// Set when the host draws; a host the transcript dropped never does.
-let confirmed: string | null = null
+const visible = new Set<string>()
+// The row whose card is being edited.
+let editing: string | null = null
 // The card's text while it is being edited.
 let draft: string | undefined
 // What the pane's field opens with in place of the title.
 let seed: string | undefined
 // The title of a /rename in flight; the transcript lacks it until that finishes.
 let renaming: string | undefined
-let isReconcileQueued = false
 let poll: { cancel: () => void } | undefined
 let polls = 0
-
-// The row whose top sits on the viewport's top edge: the one cut by it, else
-// the first visible.
-function pickHost(): string | null {
-  let found: string | null = null
-  let order = Infinity
-  for (const [id, row] of rows) {
-    if (row.first === null) continue
-    if (row.first > 0) return id
-    if (row.order < order) {
-      found = id
-      order = row.order
-    }
-  }
-
-  return found
-}
-
-async function reconcile($: EngineInterface) {
-  isReconcileQueued = false
-  const next = pickHost()
-  if (next === current) return
-  if (draft !== undefined) {
-    if (current !== null && (rows.get(current)?.first ?? null) !== null) return
-    // The edit's row scrolled away, taking the card and its focus with it.
-    void openEditor($, draft)
-    draft = undefined
-  }
-  const previous = current
-  current = next
-  if (previous !== null) await update($, memberOf(host, { requestId: previous }), () => null)
-  if (next === null) return
-  await update($, memberOf(host, { requestId: next }), () => LOAD)
-  $.clock.after(HOST_TIMEOUT_MS, () => {
-    if (current !== next || confirmed === next) return
-    rows.delete(next)
-    void reconcile($)
-  })
-}
-
-// A render hook may not write state, so the host moves on a timer after it.
-function queueReconcile($: EngineInterface) {
-  if (isReconcileQueued) return
-  isReconcileQueued = true
-  $.clock.after(0, () => void reconcile($))
-}
-
-async function forgetRows($: EngineInterface) {
-  const previous = current
-  rows.clear()
-  current = null
-  if (previous !== null) await update($, memberOf(host, { requestId: previous }), () => null)
-}
 
 async function refresh($: EngineInterface) {
   const path = await read($, transcript)
@@ -142,11 +81,16 @@ function stopPolling() {
   poll = undefined
 }
 
+async function stopEditing($: EngineInterface) {
+  await update($, editor, () => null)
+  draft = undefined
+  editing = null
+}
+
 // Remounting the card ends an edit and returns key focus to the prompt.
 async function closeCard($: EngineInterface) {
-  draft = undefined
+  await stopEditing($)
   await update($, epoch, n => n + 1)
-  queueReconcile($)
 }
 
 async function rename($: EngineInterface, typed: string) {
@@ -162,6 +106,20 @@ async function rename($: EngineInterface, typed: string) {
     renaming = undefined
   }
   await refresh($)
+}
+
+// The edited row scrolled away, taking the card and its focus with it: the pane
+// takes the edit over. The engine refuses state writes made while a ui.render
+// is being dispatched, so this runs on a timer, again until its write lands.
+function handOff($: EngineInterface, id: string, delay = 0) {
+  $.clock.after(delay, () => {
+    if (editing !== id || visible.has(id)) return
+    const text = draft
+    stopEditing($).then(
+      () => void openEditor($, text),
+      () => handOff($, id, RETRY_MS),
+    )
+  })
 }
 
 async function openEditor($: EngineInterface, text?: string) {
@@ -181,6 +139,8 @@ async function openEditor($: EngineInterface, text?: string) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // A reload keeps state, but not the edit it names.
+    await update($, editor, () => null)
     await refresh($)
     if ((await read($, title)) === null) startPolling($)
 
@@ -188,7 +148,6 @@ export const register: Register = on => {
   })
 
   on('classic.SessionStart', async ($, e, next) => {
-    await forgetRows($)
     await update($, transcript, () => e.transcript_path)
     if (e.source !== 'compact') await update($, title, () => e.session_title ?? null)
     await refresh($)
@@ -221,13 +180,13 @@ export const register: Register = on => {
 
   // Escape hands the keys back without telling the card: the prompt's next edit closes it.
   on('prompt.edit', async ($, e, next) => {
-    if (draft !== undefined) await closeCard($)
+    if (editing !== null) await closeCard($)
 
     return next(e)
   })
 
   on('prompt.change', async ($, e, next) => {
-    if (draft !== undefined) await closeCard($)
+    if (editing !== null) await closeCard($)
 
     return next(e)
   })
@@ -239,6 +198,10 @@ export const register: Register = on => {
       void rename($, message.title)
     } else if (message?.type === 'draft' && typeof message.text === 'string') {
       draft = message.text
+      if (editing !== e.requestId) {
+        editing = e.requestId
+        await update($, editor, () => e.requestId)
+      }
     }
 
     return next(e)
@@ -247,24 +210,36 @@ export const register: Register = on => {
   on('ui.render', { component: ROWS }, async ($, e, next) => {
     const row = await next(e)
     if (e.surface !== 'terminal' || e.viewport?.isFullscreen !== true) return row
-    const first = e.props.onScreen?.first ?? null
-    const seen = rows.get(e.requestId)
-    rows.set(e.requestId, { order: seen?.order ?? drawn++, first })
-    queueReconcile($)
-    const isHost = (await read($, memberOf(host, e))) === LOAD
     const { Box, Button, Client } = $.ui.resolve(e)
-    if (!isHost || first === null) return <Box flexDirection="column">{row}</Box>
-    confirmed = e.requestId
-    const shown = await read($, title)
+    if (e.props.onScreen == null) {
+      visible.delete(e.requestId)
+      if (editing === e.requestId) handOff($, e.requestId)
+
+      return <Box flexDirection="column">{row}</Box>
+    }
+    visible.add(e.requestId)
+    const card = `card-${await read($, epoch)}`
+    const edited = await read($, editor)
+    const shown = edited === null || edited === e.requestId ? await read($, title) : null
     const width = Math.max(12, Math.floor(e.viewport.columns * 0.4))
 
+    // A box above the transcript is drawn clamped onto its top row; the card sits
+    // one lower, clear of the prompt pinned there while scrolled up. A row starts
+    // at the screen's left edge but may end short of its right, so the box spans
+    // the screen.
     return (
       <Box flexDirection="column">
         {row}
-        <Box position="absolute" top={first} right={0}>
-          {shown !== null && (
-            <Client key={`card-${await read($, epoch)}`} module="./card.tsx" props={{ title: shown, width }} />
-          )}
+        <Box
+          position="absolute"
+          top={-e.viewport.rows}
+          left={0}
+          width={e.viewport.columns}
+          flexDirection="column"
+          alignItems="flex-end"
+        >
+          <Box height={1} />
+          {shown !== null && <Client key={card} module="./card.tsx" props={{ title: shown, width }} />}
           <Box display="none">
             <Button key="shortcut" plain action={SHORTCUT} onPress={() => void openEditor($)}>
               rename
@@ -285,8 +260,10 @@ export const register: Register = on => {
     return (
       <Box justifyContent="flex-end">
         <Button key="title" plain action={SHORTCUT} onPress={() => void openEditor($)}>
-          <Text color="black" backgroundColor={BACKGROUND}>
-            {fit(shown, Math.max(12, Math.floor(e.props.bodyColumns * 0.4))).join('\n')}
+          <Text color="black" backgroundColor={BACKGROUND} bold>
+            {fit(shown, Math.max(12, Math.floor(e.props.bodyColumns * 0.4)))
+              .map(line => ` ${line} `)
+              .join('\n')}
           </Text>
         </Button>
       </Box>
