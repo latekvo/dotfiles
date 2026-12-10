@@ -40,6 +40,7 @@ Done = observably proven E2E beyond doubt - static checks do not suffice.
 - **Done is what the user sees** - they judge by using it: the app from main, on the machine it's meant for, the page opened, the model rotated, the render looked at. They rarely read the code, so green tests, review passes or mutations are not done; working and looking right where they'll look is.
 - **Visual products verify visually** - UIs, UX flows, animations, renders: verify how it looks and feels, by rendering it and looking. Technical rigor is worthless when the product looks or feels bad.
 - **Claims need proof too** - confidences, numbers, simulations, "this isn't recoverable", "nothing private is in there". The user acts on them, and they have prevented many past incidents, so prove them like code or mark them "unverified".
+- **Big wins meet their no-skill twin first** - before reporting a result that beats its benchmark by a lot, compare it with the same method minus the skill (same universe and rules, equal or random picks) and run it under the user's real constraints (their size, fees, taxes, tools). A trading result once beat its index by 17 points a year but its own universe by 5, within noise.
 
 ### Review Moves — scale to the change; one agent per move on a large diff
 Present-and-wrong, found by going through what's there:
