@@ -111,6 +111,14 @@ alias f1ys="FABRIC_ENABLED=1 yarn start"
 alias c="clear"
 alias cr="clear"
 
+# kitty's kittens; plain ssh from kitty carries TERM to hosts without kitten
+if [[ "$TERM" == "xterm-kitty" ]] && (( $+commands[kitten] )); then
+	alias ssh="kitten ssh"
+	alias icat="kitten icat"
+	alias clipboard="kitten clipboard"
+	alias diff="kitten diff"
+fi
+
 # python & conda
 alias pac="source .venv/bin/activate" 
 alias cac="conda activate" 
