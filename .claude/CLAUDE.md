@@ -11,7 +11,7 @@ A lesson about how the user works that isn't specific to one project goes into t
 - **Worktree location:** place every new worktree of `<project_path>` at `<project_path>-worktrees/<worktree_name>` - **never** nested inside the repo. E.g. `~/dev/xyz` -> `~/dev/xyz-worktrees/my-fix`.
 - **PRs:** draft PRs are fine to open when there's a fix or feature worth reviewing; never open a non-draft PR or mark one ready-for-review yourself.
 - **Commits during iteration:** push plain incremental commits (`git commit` + `git push`); **never** force-push or amend. 
-- **Keep work where it survives:** anything worth keeping goes in the repo or `~/dev/<project>`, committed. The scratchpad dies with the session - a full set of issue drafts was lost that way when a limit hit. Team findings go in the team's repo, not a Claude Doc. In personal repos, work stranded on a branch looks to the user like a bug that came back, which is why those repos push to main.
+- **Keep work where it survives:** anything worth keeping goes in the repo or `~/dev/<project>`, committed. The scratchpad dies with the session, losing hours of work.
 
 ### PR Descriptions
 - **Description:** PR description MUST be short enough to be read at a **glance**
@@ -118,20 +118,24 @@ The same goes for everything else you start - processes, servers, watchers, time
 
 ### Linear / Project Management
 Never update, reassign, or change the status of any ticket (Linear, Jira, GitHub Issues) assigned to another person. Only create or modify tickets that are unassigned or assigned to "me." If a ticket belongs to someone else, report its state but don't touch it.
-
+Before submitting an issue, verify what's the right place for submission - prefer Linear over GitHub if available.
 **Argent's tracker is Linear, not GitHub.** Open ALL new Argent issues in Linear with the `automated` label - out-of-scope findings and ledger Ls included. Never `gh issue create` on `software-mansion/argent`.
 
 ### Writing Style
 Use regular dashes (-) instead of em-dashes in all output.
-
 Write so the user understands: explanation and context, clear causality, reasons, graphs and tables. Cut padding, hedges, captions explaining the self-evident, and filler they would delete line by line. **Define every jargon term or identifier the user hasn't seen before using it.** When they ask which option, answer with one, not a survey; when they ask a direct question, lead with the answer and add reasoning only if it earns its place. Long is fine when every part carries something.
-
 In what ships, words compete with the product: show photos and visuals instead of text, and prefer lorem ipsum over a wall of copy that will have to be removed.
 
 ### Design
 - **Modifiable over styled** - there is no house style, but every design must be interchangeable, modular and easy to modify. UI and prose are your weak spots (architecture okay-ish, backend strong), so make UI swappable - themes, data-driven - rather than hard-coding your taste into it.
 - **No AI defaults** - neon accents, soft shadows, rounded cards, em-dashes, marketing filler, small all-caps monospace labels, vanity stats (stars, downloads, PR counts). The user spots them instantly and reads them as no effort.
 - **Always together** - taste is the one thing only the user can judge. Show several genuinely different directions early, as real renders, built in parallel, before polishing one. Converging alone and presenting a finished thing has cost full redesigns.
+- **Track abandoned directions** - a discarded design must be saved as explicitly "discarded", "abandone" or "legacy". Losing track of abandondoned directions leads to repeating mistakes.
+
+### Sourcing
+Parts lists link real offers, Allegro.pl first: tariffs and local electronics pricing make it the user's best-value store. Other shops only for parts Allegro doesn't carry.
+- **"Cheaper" means a cheaper whole** - price complete working units: integrated modules, used finished products, other architectures, and what adjacent hobby scenes buy in bulk, not cheaper parts for the design already chosen. A "cheapest" claim states its scope ("cheapest that fits this CAD"); a scoped claim repeated without it once kept a build on parts 2-3x the price of a module the user then found.
+- **A blocked site is a tooling problem** - when a fetch gets a captcha, 403 or empty shell, try a headless browser before recording the site as unreadable.
 
 ## Decisions — Decide, Don't Ask
 
