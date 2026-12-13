@@ -21,9 +21,6 @@ if [[ $(uname) == "Darwin" ]]; then
 	export ANDROID_HOME=/Users/ignacylatka/Library/Android/sdk
 	export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"
 
-  # bash compat (?)
-	export PATH=$HOME/.local/bin:/usr/local/bin:$PATH
-
   # each session in tmux plus kill unattached sessions
   # usecase: easier programatic interaction with sessions
   if command -v tmux >/dev/null 2>&1 \
@@ -34,10 +31,8 @@ if [[ $(uname) == "Darwin" ]]; then
 fi
 
 if [[ $(uname) == "Linux" ]]; then
-	# macOS-style `open`
 	alias open='xdg-open'
 fi
-
 
 # Several blocks below prepend to PATH unconditionally; keep the duplicates out.
 typeset -U path PATH
@@ -144,6 +139,9 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # opencode
 export PATH=/Users/ignacylatka/.opencode/bin:$PATH
+
+# userspace installs
+export PATH=$HOME/.local/bin:/usr/local/bin:$PATH
 
 # maestro
 export PATH=$PATH:$HOME/.maestro/bin
