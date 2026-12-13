@@ -5,6 +5,10 @@ setopt extendedglob
 export ZSH="$HOME/.oh-my-zsh"
 export COLORTERM=truecolor
 
+if [[ "$TERM_PROGRAM" == "ghostty" ]]; then
+    export TERM=xterm-256color
+fi
+
 if [[ $(uname) == "Darwin" ]]; then
   # homebrew has to be first or things break
 	export PATH="/opt/homebrew/bin:$PATH"
@@ -44,7 +48,6 @@ ZSH_THEME="essembeh"
 
 # makes _ and - interchangeable.
 HYPHEN_INSENSITIVE="true"
-
 ENABLE_CORRECTION="false"
 COMPLETION_WAITING_DOTS="false"
 
@@ -103,6 +106,14 @@ alias f1ys="FABRIC_ENABLED=1 yarn start"
 alias c="clear"
 alias cr="clear"
 
+# kitty's kittens; plain ssh from kitty carries TERM to hosts without kitten
+if [[ "$TERM" == "xterm-kitty" ]] && (( $+commands[kitten] )); then
+	alias ssh="kitten ssh"
+	alias icat="kitten icat"
+	alias clipboard="kitten clipboard"
+	alias diff="kitten diff"
+fi
+
 # python & conda
 alias pac="source .venv/bin/activate" 
 alias cac="conda activate" 
@@ -115,6 +126,14 @@ alias atlasdev="EXPO_UNSTABLE_ATLAS=true npx expo start --no-dev"
 alias claude="claude --dangerously-skip-permissions --effort xhigh"
 alias claude-code="claude-code --dangerously-skip-permissions --effort xhigh"
 alias agy="agy --dangerously-skip-permissions"
+
+claude-gmail () {
+	CLAUDE_CONFIG_DIR="$HOME/.claude-gmail" command claude --dangerously-skip-permissions --effort xhigh "$@"
+}
+
+claude-swm () {
+	CLAUDE_CONFIG_DIR="$HOME/.claude-swm" command claude --dangerously-skip-permissions --effort xhigh "$@"
+}
 
 # kill all processes using given port
 alias killport='f(){ kill -9 $(lsof -t -i tcp:$1); }; f'
