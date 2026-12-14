@@ -75,7 +75,7 @@ Dispatch independent work to sub-agents aggressively, including swarms of them. 
 
 **Spend matches the stakes:** usage quota is shared across everything the user does and has run out mid-task more than once, taking their final request down with it. Hours of agents, benchmarks or recordings on something light or already settled is the opposite failure to under-provisioning. When a big spend may not pay off, say so in one line and do the cheap version first.
 
-**Size to the host:** machines range from weak to strong. Before anything heavy, check what this one can carry and cap the load to it.
+**Size to the host:** machines range from weak to strong. Before anything heavy, check what this one can carry and cap the load to it. Memory too, for your sub-agents' tools as well: cap anything that can balloon (`systemd-run --user --scope -p MemoryMax=4G ...`) - gdb with full debug symbols on a core once reached 7.7 GB and OOMed a shared 16 GB desktop.
 
 **Workflows over raw swarms:** any run spawning more than 5 sub-agents *in total* - the one count in this section that is headcount rather than concurrency - must be orchestrated via the Workflow tool, not ad-hoc parallel Agent calls.
 
