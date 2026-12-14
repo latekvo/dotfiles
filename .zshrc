@@ -25,9 +25,6 @@ if [[ $(uname) == "Darwin" ]]; then
 	export ANDROID_HOME=/Users/ignacylatka/Library/Android/sdk
 	export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"
 
-  # bash compat (?)
-	export PATH=$HOME/.local/bin:/usr/local/bin:$PATH
-
   # each session in tmux plus kill unattached sessions
   # usecase: easier programatic interaction with sessions
   if command -v tmux >/dev/null 2>&1 \
@@ -38,10 +35,8 @@ if [[ $(uname) == "Darwin" ]]; then
 fi
 
 if [[ $(uname) == "Linux" ]]; then
-	# macOS-style `open`
 	alias open='xdg-open'
 fi
-
 
 # Several blocks below prepend to PATH unconditionally; keep the duplicates out.
 typeset -U path PATH
@@ -111,6 +106,14 @@ alias f1ys="FABRIC_ENABLED=1 yarn start"
 alias c="clear"
 alias cr="clear"
 
+# kitty's kittens; plain ssh from kitty carries TERM to hosts without kitten
+if [[ "$TERM" == "xterm-kitty" ]] && (( $+commands[kitten] )); then
+	alias ssh="kitten ssh"
+	alias icat="kitten icat"
+	alias clipboard="kitten clipboard"
+	alias diff="kitten diff"
+fi
+
 # python & conda
 alias pac="source .venv/bin/activate" 
 alias cac="conda activate" 
@@ -155,6 +158,9 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 
 # opencode
 export PATH=/Users/ignacylatka/.opencode/bin:$PATH
+
+# userspace installs
+export PATH=$HOME/.local/bin:/usr/local/bin:$PATH
 
 # maestro
 export PATH=$PATH:$HOME/.maestro/bin

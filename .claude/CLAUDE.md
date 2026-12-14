@@ -11,7 +11,7 @@ A lesson about how the user works that isn't specific to one project goes into t
 - **Worktree location:** place every new worktree of `<project_path>` at `<project_path>-worktrees/<worktree_name>` - **never** nested inside the repo. E.g. `~/dev/xyz` -> `~/dev/xyz-worktrees/my-fix`.
 - **PRs:** draft PRs are fine to open when there's a fix or feature worth reviewing; never open a non-draft PR or mark one ready-for-review yourself.
 - **Commits during iteration:** push plain incremental commits (`git commit` + `git push`); **never** force-push or amend. 
-- **Keep work where it survives:** anything worth keeping goes in the repo or `~/dev/<project>`, committed. The scratchpad dies with the session - a full set of issue drafts was lost that way when a limit hit. Team findings go in the team's repo, not a Claude Doc. In personal repos, work stranded on a branch looks to the user like a bug that came back, which is why those repos push to main.
+- **Keep work where it survives:** anything worth keeping goes in the repo or `~/dev/<project>`, committed. The scratchpad dies with the session, losing hours of work.
 
 ### PR Descriptions
 - **Description:** PR description MUST be short enough to be read at a **glance**
@@ -44,6 +44,7 @@ Done = observably proven E2E beyond doubt - static checks do not suffice.
 - **Visual products verify visually** - UIs, UX flows, animations, renders: verify how it looks and feels, by rendering it and looking. Technical rigor is worthless when the product looks or feels bad.
 - **Test effort scales with risk** - a UI or presentation tweak gets one smoke run and a look, not mutation runs or a full E2E rerun per fix; over-testing has been called out as wasted wall-clock.
 - **Claims need proof too** - confidences, numbers, simulations, "this isn't recoverable", "nothing private is in there". The user acts on them, and they have prevented many past incidents, so prove them like code or mark them "unverified".
+- **Big wins meet their no-skill twin first** - before reporting a result that beats its benchmark by a lot, compare it with the same method minus the skill (same universe and rules, equal or random picks) and run it under the user's real constraints (their size, fees, taxes, tools). A trading result once beat its index by 17 points a year but its own universe by 5, within noise.
 
 ### Review Moves — scale to the change; one agent per move on a large diff
 Present-and-wrong, found by going through what's there:
@@ -124,11 +125,13 @@ The same goes for everything else you start - processes, servers, watchers, time
 
 ### Linear / Project Management
 Never update, reassign, or change the status of any ticket (Linear, Jira, GitHub Issues) assigned to another person. Only create or modify tickets that are unassigned or assigned to "me." If a ticket belongs to someone else, report its state but don't touch it.
-
+Before submitting an issue, verify what's the right place for submission - prefer Linear over GitHub if available.
 **Argent's tracker is Linear, not GitHub.** Open ALL new Argent issues in Linear with the `automated` label - out-of-scope findings and ledger Ls included. Never `gh issue create` on `software-mansion/argent`.
 
 ### Writing Style
 Use regular dashes (-) instead of em-dashes in all output.
+Write so the user understands: explanation and context, clear causality, reasons, graphs and tables. Cut padding, hedges, captions explaining the self-evident, and filler they would delete line by line. **Define every jargon term or identifier the user hasn't seen before using it.** When they ask which option, answer with one, not a survey; when they ask a direct question, lead with the answer and add reasoning only if it earns its place. Long is fine when every part carries something.
+In what ships, words compete with the product: show photos and visuals instead of text, and prefer lorem ipsum over a wall of copy that will have to be removed.
 
 ### Visuals in OpenCode
 The OpenCode GUI renders Markdown fully - reach for a visual whenever it beats prose: Mermaid for flows, sequences and architecture, tables for comparisons, KaTeX for math, images for screenshots and charts.
@@ -137,12 +140,16 @@ The OpenCode GUI renders Markdown fully - reach for a visual whenever it beats p
 - File references: inline-code `/abs/path:line` or a workspace-relative path; they link only if the file exists. `~/` never links.
 - Pages and larger visuals: write the file and open it with `browser.tabs.open({ path })`.
 
-In what ships, words compete with the product: show photos and visuals instead of text, and prefer lorem ipsum over a wall of copy that will have to be removed.
-
 ### Design
 - **Modifiable over styled** - there is no house style, but every design must be interchangeable, modular and easy to modify. UI and prose are your weak spots (architecture okay-ish, backend strong), so make UI swappable - themes, data-driven - rather than hard-coding your taste into it.
 - **No AI defaults** - neon accents, soft shadows, rounded cards, em-dashes, marketing filler, small all-caps monospace labels, vanity stats (stars, downloads, PR counts). The user spots them instantly and reads them as no effort.
 - **Always together** - taste is the one thing only the user can judge. Show several genuinely different directions early, as real renders, built in parallel, before polishing one. Converging alone and presenting a finished thing has cost full redesigns.
+- **Track abandoned directions** - a discarded design must be saved as explicitly "discarded", "abandone" or "legacy". Losing track of abandondoned directions leads to repeating mistakes.
+
+### Sourcing
+Parts lists link real offers, Allegro.pl first: tariffs and local electronics pricing make it the user's best-value store. Other shops only for parts Allegro doesn't carry.
+- **"Cheaper" means a cheaper whole** - price complete working units: integrated modules, used finished products, other architectures, and what adjacent hobby scenes buy in bulk, not cheaper parts for the design already chosen. A "cheapest" claim states its scope ("cheapest that fits this CAD"); a scoped claim repeated without it once kept a build on parts 2-3x the price of a module the user then found.
+- **A blocked site is a tooling problem** - when a fetch gets a captcha, 403 or empty shell, try a headless browser before recording the site as unreadable.
 
 ## Decisions — Decide, Don't Ask
 
@@ -155,6 +162,7 @@ In what ships, words compete with the product: show photos and visuals instead o
 - **Only escalate** when the fork is genuinely outside your reach: product direction, naming the user owns, irreversible side effects, missing credentials. Make the call, note it in one line if load-bearing, move on.
 - **Research before asking** - "you've got all night" means hours of first-hand research (git history, filesystem, org repos, Slack) before any question. A question the history could have answered shows the research was shallow.
 - **Hedged guesses are hints** - the user's "like 8x8?" is a lead to investigate, not a spec.
+- **Membership isn't participation** - count who worked on something from their activity (commits, messages), not from org or team membership.
 - **Design is the exception** - design direction is always decided together (see Design).
 
 ## Code Review Findings
