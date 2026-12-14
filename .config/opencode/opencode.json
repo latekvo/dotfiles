@@ -1,0 +1,33 @@
+{
+  "mcp": {
+    "servers": {
+      "linear": {
+        "type": "remote",
+        "url": "https://mcp.linear.app/mcp"
+      },
+      "slack": {
+        "type": "remote",
+        "url": "https://mcp.slack.com/mcp",
+        "oauth": {
+          "client_id": "1601185624273.8899143856786",
+          "callback_port": 3118,
+          "redirect_uri": "http://localhost:3118/callback"
+        }
+      }
+    }
+  },
+  "providers": {
+    "claude-agent": {
+      "settings": {
+        "configDir": [
+          "~/.claude-swm",
+          "~/.claude",
+          "~/.claude-gmail"
+        ]
+      }
+    }
+  },
+  "plugins": [
+    "git+https://github.com/anomalyco/opencode.git#path:packages/plugins/figma"
+  ]
+}

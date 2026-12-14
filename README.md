@@ -1,6 +1,6 @@
 # dotfiles
 
-Config for zsh, tmux, vim, Claude Code, alacritty, awesome and qt6ct, shared
+Config for zsh, tmux, vim, Claude Code, OpenCode, alacritty, awesome and qt6ct, shared
 between a macOS machine and an Arch/XFCE one.
 
 ## Install
