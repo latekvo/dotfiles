@@ -127,6 +127,10 @@ alias claude="claude --dangerously-skip-permissions --effort xhigh"
 alias claude-code="claude-code --dangerously-skip-permissions --effort xhigh"
 alias agy="agy --dangerously-skip-permissions"
 
+claude-argent () {
+	CLAUDE_CONFIG_DIR="$HOME/.claude-argent" command claude --dangerously-skip-permissions --effort xhigh "$@"
+}
+
 claude-gmail () {
 	CLAUDE_CONFIG_DIR="$HOME/.claude-gmail" command claude --dangerously-skip-permissions --effort xhigh "$@"
 }
