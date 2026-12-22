@@ -23,11 +23,16 @@
 #
 # Conflicts (a real file in $HOME whose bytes differ from the repo's) are never
 # overwritten silently. Without --force they are skipped and the script exits 1;
-# with --force the existing file is copied under ~/.dotfiles-backup/<stamp>/
+# with --force the existing file is moved under ~/.dotfiles-backup/<stamp>/
 # first. A file that is already byte-identical is adopted without a backup,
 # since there is nothing to lose.
+#
+# Each Claude Code account below is a ~/.claude-<name>, made into ~/.claude under
+# another login. With --force, sessions it already holds move into ~/.claude.
 
 set -uo pipefail
+
+CLAUDE_ACCOUNTS=(argent gmail swm)
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_ROOT="$HOME/.dotfiles-backup"
@@ -39,7 +44,7 @@ for arg in "$@"; do
 	--force) FORCE=1 ;;
 	--status) STATUS=1 DRY=1 ;;
 	-h | --help)
-		sed -n '3,29p' "${BASH_SOURCE[0]}" | sed -e 's/^#$//' -e 's/^# //'
+		sed -n '3,32p' "${BASH_SOURCE[0]}" | sed -e 's/^#$//' -e 's/^# //'
 		exit 0
 		;;
 	*)
@@ -60,10 +65,50 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$BACKUP_ROOT/$STAMP"
 backup() {
 	mkdir -p "$BACKUP/$(dirname "$1")"
-	cp -pR "$HOME/$1" "$BACKUP/$1" # -pR, not -a: BSD cp predates -a
+	mv "$HOME/$1" "$BACKUP/$1"
 }
 
 linked=0 adopted=0 already=0 conflict=0 restored=0 last=
+
+# place <source> <path under $HOME>
+place() {
+	local src="$1" f="$2" dst="$HOME/$2" verb
+
+	# Plain readlink, compared against the absolute path this script links to.
+	# `readlink -f` is GNU-only — BSD/macOS readlink rejects it, and the error
+	# leaves both sides of the comparison empty, so every symlink would compare
+	# equal and a link pointing somewhere else would be reported as correct.
+	if [[ -L "$dst" ]] && [[ "$(readlink "$dst")" == "$src" ]]; then
+		((already++))
+		[[ $STATUS -eq 1 ]] && printf '  ok        %s\n' "$f"
+		return
+	fi
+
+	if [[ -e "$dst" || -L "$dst" ]]; then
+		if [[ ! -L "$dst" ]] && cmp -s "$src" "$dst" 2>/dev/null; then
+			verb="adopt " # identical bytes: relinking loses nothing
+			((adopted++))
+		elif [[ $FORCE -eq 1 ]]; then
+			verb="replace"
+			((restored++))
+		else
+			printf '  CONFLICT  %s  (differs from %s; --force to back up and link)\n' "$f" "${src#"$HOME/"}"
+			((conflict++))
+			return
+		fi
+	else
+		verb="link  "
+		((linked++))
+	fi
+
+	printf '  %s    %s\n' "$verb" "$f"
+	[[ $DRY -eq 1 ]] && return
+
+	[[ "$verb" == "replace" ]] && backup "$f"
+	mkdir -p "$(dirname "$dst")"
+	rm -rf "$dst"
+	ln -s "$src" "$dst"
+}
 
 while IFS= read -r f; do
 	case "$f" in .*) ;; *) continue ;; esac # tracked, and a dotfile
@@ -74,43 +119,117 @@ while IFS= read -r f; do
 	done
 	[[ "$f" == "$last" ]] && continue # a folder's files are listed together
 	last="$f"
-	src="$REPO/$f" dst="$HOME/$f"
+	place "$REPO/$f" "$f"
+done < <(git ls-files)
 
-	# Plain readlink, compared against the absolute path this script links to.
-	# `readlink -f` is GNU-only — BSD/macOS readlink rejects it, and the error
-	# leaves both sides of the comparison empty, so every symlink would compare
-	# equal and a link pointing somewhere else would be reported as correct.
-	if [[ -L "$dst" ]] && [[ "$(readlink "$dst")" == "$src" ]]; then
+# Entries of a Claude Code config dir that hold a login or run on one.
+claude_private() {
+	case "$1" in
+	.credentials.json | .claude.json* | backups) ;; # backups are of .claude.json
+	daemon | jobs) ;;                               # one daemon per config dir
+	rm-guard) ;;                                    # generated with the dir's own path in it
+	remote-settings.json | policy-limits.json*) ;;  # the organization's
+	mcp-needs-auth-cache.json | telemetry | *.lock | *.tmp*) ;;
+	*) return 1 ;;
+	esac
+}
+
+# merge <account's entry> <the same entry in ~/.claude>
+# Hard links: a running session appending to its transcript reaches both paths.
+merge() {
+	local p to
+	while IFS= read -r -d '' p; do
+		to="$2${p#"$1"}"
+		if [[ ! -e "$to" ]]; then
+			(umask 077 && mkdir -p "$(dirname "$to")")
+			ln "$p" "$to" 2>/dev/null || cp -p "$p" "$to"
+		elif ! cmp -s "$p" "$to"; then
+			case "$to" in
+			*/MEMORY.md | */history.jsonl)
+				[[ -n "$(tail -c1 "$to")" ]] && echo >>"$to"
+				grep -Fxvf "$to" "$p" >>"$to"
+				;;
+			*) printf '  backup    %s  (~/.claude has its own)\n' "${p#"$HOME/"}" ;;
+			esac
+		fi
+	done < <(find "$1" ! -type d -print0)
+}
+
+# .claude.json holds the login, so its shareable half is copied, not linked.
+with_shared_state() {
+	jq -S --slurpfile main "$HOME/.claude.json" '
+		$main[0] as $m
+		| .mcpServers = ($m.mcpServers // {})
+		| reduce ($m.projects // {} | to_entries[]) as {$key, $value} (.;
+			.projects[$key] |= (. // {}
+				| .hasTrustDialogAccepted = (.hasTrustDialogAccepted or $value.hasTrustDialogAccepted)
+				| . + ($value | with_entries(select(.key | IN(
+					"allowedTools", "mcpServers", "disabledMcpServers",
+					"enabledMcpjsonServers", "disabledMcpjsonServers"))))))
+	' "$1"
+}
+
+sync_claude_json() {
+	local f="$1/.claude.json" own="$HOME/$1/.claude.json" new tries=0
+	[[ -f "$HOME/.claude.json" ]] || return
+	[[ -e "$own" || $DRY -eq 1 ]] || (umask 077 && echo '{}' >"$own")
+
+	if new="$(with_shared_state "$own" 2>/dev/null)" && [[ "$new" == "$(jq -S . "$own")" ]]; then
 		((already++))
 		[[ $STATUS -eq 1 ]] && printf '  ok        %s\n' "$f"
-		continue
+		return
 	fi
+	printf '  sync      %s\n' "$f"
+	((linked++))
+	[[ $DRY -eq 1 ]] && return
 
-	if [[ -e "$dst" || -L "$dst" ]]; then
-		if [[ ! -L "$dst" ]] && cmp -s "$src" "$dst"; then
-			verb="adopt " # identical bytes: relinking loses nothing
-			((adopted++))
-		elif [[ $FORCE -eq 1 ]]; then
-			verb="replace"
-			((restored++))
-		else
-			printf '  CONFLICT  %s  (differs from repo; --force to back up and link)\n' "$f"
-			((conflict++))
-			continue
-		fi
+	# The lock Claude Code itself takes to rewrite this file.
+	until mkdir "$own.lock" 2>/dev/null; do
+		((tries++ < 50)) || break
+		sleep 0.1
+	done
+	if [[ $tries -le 50 ]] && (umask 077 && with_shared_state "$own" >"$own.tmp"); then
+		mv "$own.tmp" "$own"
 	else
-		verb="link  "
-		((linked++))
+		printf '  CONFLICT  %s  (locked, not JSON, or no jq)\n' "$f"
+		((linked--, conflict++))
+		rm -f "$own.tmp"
 	fi
+	[[ $tries -le 50 ]] && rmdir "$own.lock"
+}
 
-	printf '  %s    %s\n' "$verb" "$f"
-	[[ $DRY -eq 1 ]] && continue
+# Gather what the accounts hold into ~/.claude, then link it into every account.
+for account in "${CLAUDE_ACCOUNTS[@]}"; do
+	while IFS= read -r e; do
+		claude_private "$e" && continue
+		f=".claude-$account/$e" main="$HOME/.claude/$e" own="$HOME/.claude-$account/$e"
+		if [[ ! -e "$own" && "$(readlink "$own")" == "$HOME/.claude/"* ]]; then
+			printf '  unlink    %s  (gone from ~/.claude)\n' "$f"
+			((linked++))
+			[[ $DRY -eq 1 ]] || rm "$own"
+		elif [[ ! -e "$main" ]]; then
+			printf '  move      %s  (into ~/.claude)\n' "$f"
+			((linked++))
+			[[ $DRY -eq 1 ]] || mv "$own" "$main"
+		elif [[ ! -L "$own" && $FORCE -eq 1 && $DRY -eq 0 ]]; then
+			case "$e" in
+			projects | file-history | history.jsonl | paste-cache | image-cache | uploads | plans | \
+				tasks | sessions | session-env | shell-snapshots | debug) merge "$own" "$main" ;;
+			esac
+		fi
+	done < <(ls -A "$HOME/.claude-$account" 2>/dev/null)
+done
 
-	[[ "$verb" == "replace" ]] && backup "$f"
-	mkdir -p "$(dirname "$dst")"
-	rm -rf "$dst"
-	ln -s "$src" "$dst"
-done < <(git ls-files)
+for account in "${CLAUDE_ACCOUNTS[@]}"; do
+	while IFS= read -r e; do
+		claude_private "$e" && continue
+		main="$HOME/.claude/$e"
+		# Claude Code follows one link when it saves settings, then replaces what is there.
+		[[ "$(readlink "$main")" == /* ]] && main="$(readlink "$main")"
+		place "$main" ".claude-$account/$e"
+	done < <(ls -A "$HOME/.claude")
+	sync_claude_json ".claude-$account"
+done
 
 echo
 printf 'linked %d · adopted %d · replaced %d · already linked %d · conflicts %d\n' \

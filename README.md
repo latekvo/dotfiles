@@ -29,6 +29,21 @@ replaces a file rather than writing it in place (rather than editing through the
 link) leaves a real file where a symlink should be; re-running the installer
 restores it.
 
+## Claude Code accounts
+
+`claude-argent`, `claude-gmail` and `claude-swm` each run on `~/.claude-<name>`. The
+installer links every entry of `~/.claude` into them - instructions, settings, skills,
+plugins, sessions, memory, history - and leaves only these per account:
+
+- the login: `.credentials.json`, `.claude.json` and its `backups/`
+- what is tied to it or to the directory: `daemon/`, `jobs/`, `rm-guard/`, `telemetry/`,
+  the organization's policy files
+
+`.claude.json` mixes the login with MCP servers and per-project trust, so those are
+copied from `~/.claude.json`. Re-run `./install.sh` after changing them, or after
+`~/.claude` gains a new entry. To add an account, extend `CLAUDE_ACCOUNTS` in
+`install.sh` and add its launcher to `.zshrc`.
+
 ## Cross-machine notes
 
 - `.zshrc` guards its Homebrew and Android/Java `PATH` blocks behind
