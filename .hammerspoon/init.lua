@@ -2,65 +2,8 @@ require("hs.ipc")
 hs.window.animationDuration = 0
 
 local HOLD_SECONDS = 2
-local WINDOWS_PER_SPACE = 6
+local WINDOWS_PER_SPACE = 8
 local FREE_SPACE_MAX_WINDOWS = 1
-
--- Visible standard windows on the active space of the screen (default: the
--- focused one), in reading order so windows stay near where they already were.
-local function screenWindows(screen)
-  if not screen then
-    local focused = hs.window.focusedWindow()
-    screen = focused and focused:screen() or hs.mouse.getCurrentScreen()
-  end
-  local space = hs.spaces.activeSpaceOnScreen(screen)
-
-  -- hs.window can report windows on inactive spaces as visible.
-  local wins = hs.fnutils.filter(hs.window.visibleWindows(), function(w)
-    return w:isStandard() and not w:isFullScreen() and w:screen() == screen
-      and hs.fnutils.contains(hs.spaces.windowSpaces(w) or {}, space)
-  end)
-  table.sort(wins, function(a, b)
-    local fa, fb = a:frame(), b:frame()
-    if fa.y ~= fb.y then return fa.y < fb.y end
-    return fa.x < fb.x
-  end)
-  return wins, screen
-end
-
--- Even grid: rows (columns on a portrait screen) = floor(sqrt(n)); windows are
--- spread across them as evenly as possible, each line splitting its span equally.
-local function tile(wins, area)
-  local n = #wins
-  if n == 0 then return end
-
-  local portrait = area.h > area.w
-  local lines = math.max(1, math.floor(math.sqrt(n)))
-  local base, extra = n // lines, n % lines
-
-  local i = 1
-  for line = 0, lines - 1 do
-    local count = base + (line < extra and 1 or 0)
-    for slot = 0, count - 1 do
-      local f
-      if portrait then
-        local w = area.w / lines
-        local h = area.h / count
-        f = { x = area.x + line * w, y = area.y + slot * h, w = w, h = h }
-      else
-        local w = area.w / count
-        local h = area.h / lines
-        f = { x = area.x + slot * w, y = area.y + line * h, w = w, h = h }
-      end
-      wins[i]:setFrame(f)
-      i = i + 1
-    end
-  end
-end
-
-local function tileScreen()
-  local wins, screen = screenWindows()
-  tile(wins, screen:frame())
-end
 
 local function waitFor(predicate, seconds)
   local deadline = hs.timer.secondsSinceEpoch() + seconds
@@ -161,20 +104,21 @@ local function carryTo(win, space)
   end, 1) or false
 end
 
--- Tile the windows WINDOWS_PER_SPACE at a time: the first group stays on the
--- current space, each further group goes to a newly added space.
+-- The first WINDOWS_PER_SPACE of the focused screen's tiled windows stay; each
+-- further group moves to a newly added space.
 local function spreadAcrossSpaces()
-  local wins, screen = screenWindows()
-  local area = screen:frame()
+  local focused = hs.window.focusedWindow()
+  local screen = focused and focused:screen() or hs.mouse.getCurrentScreen()
+  local tiler = spoon.Retile.tiler
+  local tiled = tiler:tileAll()[screen:getUUID()]
+  if not tiled then return end
 
   local groups = {}
-  for i = 1, #wins, WINDOWS_PER_SPACE do
-    groups[#groups + 1] = table.move(wins, i, i + WINDOWS_PER_SPACE - 1, 1, {})
+  for i = 1, #tiled.windows, WINDOWS_PER_SPACE do
+    groups[#groups + 1] = table.move(tiled.windows, i, i + WINDOWS_PER_SPACE - 1, 1, {})
   end
-  for _, group in ipairs(groups) do tile(group, area) end
 
   local home = hs.spaces.activeSpaceOnScreen(screen)
-  local focused = hs.window.focusedWindow()
   local stuck = {}
   for g = 2, #groups do
     local space = addSpace(screen)
@@ -182,14 +126,21 @@ local function spreadAcrossSpaces()
       hs.alert.show("Adding a desktop failed")
       break
     end
+    local moved = {}
     for _, w in ipairs(groups[g]) do
-      if not carryTo(w, space) then stuck[#stuck + 1] = w:title() or "?" end
+      if carryTo(w, space) then
+        moved[#moved + 1] = w
+      else
+        stuck[#stuck + 1] = w:title() or "?"
+      end
       if not walkTo(screen, home) then
         hs.alert.show("Switching desktop failed")
         return
       end
     end
+    tiler:tileEntry({ screen = screen, space = space, windows = moved })
   end
+  tiler:tileAll()
   if #stuck > 0 then hs.alert.show("Couldn't move: " .. table.concat(stuck, ", ")) end
   -- Focus left with the carried windows.
   if #groups > 1 then
@@ -244,22 +195,27 @@ local function moveToFreeSpace()
     return
   end
 
+  local tiler = spoon.Retile.tiler
   if win then
-    local rest = hs.fnutils.filter(screenWindows(screen), function(w) return w:id() ~= win:id() end)
+    local left = tiler:collect()[screen:getUUID()]
     if not carryTo(win, target) then
       hs.alert.show("Couldn't move " .. (win:title() or "window"))
       return
     end
-    tile(rest, screen:frame())
+    left.windows = hs.fnutils.filter(left.windows, function(w) return w:id() ~= win:id() end)
+    tiler:tileEntry(left)
+    -- Last in the layout, like windows Retile moves.
+    local incoming = tiler:stateFor(target, screen).incoming
+    incoming[#incoming + 1] = win:id()
   elseif not walkTo(screen, target) then
     hs.alert.show("Switching desktop failed")
     return
   end
-  tile(screenWindows(screen), screen:frame())
+  tiler:tileAll()
 end
 
--- Cmd+U: tap tiles the focused screen; hold for HOLD_SECONDS to spread its
--- windows across desktops instead.
+-- Cmd+U: tap re-tiles every screen; hold for HOLD_SECONDS to spread the focused
+-- screen's windows across desktops instead.
 local holdTimer
 hs.hotkey.bind({ "cmd" }, "u", function()
   holdTimer = hs.timer.doAfter(HOLD_SECONDS, function()
@@ -270,8 +226,11 @@ end, function()
   if holdTimer then
     holdTimer:stop()
     holdTimer = nil
-    tileScreen()
+    spoon.Retile.tiler:tileAll()
   end
 end)
 
 hs.hotkey.bind({ "ctrl" }, "o", moveToFreeSpace)
+
+hs.loadSpoon("Retile")
+spoon.Retile:start()

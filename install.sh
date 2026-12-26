@@ -27,6 +27,9 @@
 # first. A file that is already byte-identical is adopted without a backup,
 # since there is nothing to lose.
 #
+# plugins.sh lists plugins kept in repos of their own. Those are cloned into
+# ~/dev/personal, or updated where they are, and linked the same way.
+#
 # Each Claude Code account below is a ~/.claude-<name>, made into ~/.claude under
 # another login. With --force, sessions it already holds move into ~/.claude.
 
@@ -44,7 +47,7 @@ for arg in "$@"; do
 	--force) FORCE=1 ;;
 	--status) STATUS=1 DRY=1 ;;
 	-h | --help)
-		sed -n '3,32p' "${BASH_SOURCE[0]}" | sed -e 's/^#$//' -e 's/^# //'
+		sed -n '3,35p' "${BASH_SOURCE[0]}" | sed -e 's/^#$//' -e 's/^# //'
 		exit 0
 		;;
 	*)
@@ -70,6 +73,12 @@ backup() {
 
 linked=0 adopted=0 already=0 conflict=0 restored=0 last=
 
+# A link this script made to a file that is gone since.
+stale() {
+	[[ -L "$1" && ! -e "$1" ]] || return
+	case "$(readlink "$1")" in "$REPO"/* | "$HOME/dev"/*) ;; *) return 1 ;; esac
+}
+
 # place <source> <path under $HOME>
 place() {
 	local src="$1" f="$2" dst="$HOME/$2" verb
@@ -84,7 +93,7 @@ place() {
 		return
 	fi
 
-	if [[ -e "$dst" || -L "$dst" ]]; then
+	if [[ -e "$dst" || -L "$dst" ]] && ! stale "$dst"; then
 		if [[ ! -L "$dst" ]] && cmp -s "$src" "$dst" 2>/dev/null; then
 			verb="adopt " # identical bytes: relinking loses nothing
 			((adopted++))
@@ -121,6 +130,95 @@ while IFS= read -r f; do
 	last="$f"
 	place "$REPO/$f" "$f"
 done < <(git ls-files)
+
+# Links to files since deleted from this repo.
+while IFS= read -r f; do
+	stale "$HOME/$f" || continue
+	printf '  unlink    %s  (gone from the repo)\n' "$f"
+	((linked++))
+	[[ $DRY -eq 1 ]] || rm "$HOME/$f"
+done < <(git log --diff-filter=D --name-only --format= -- '.*' | sort -u)
+
+# of_repo <folder> <repo>: whether it is in a checkout of latekvo/<repo>
+of_repo() {
+	local url
+	url="$(git -C "$1" remote get-url origin 2>/dev/null)" || return
+	url="${url%/}"
+	[[ "${url%.git}" == *[:/]latekvo/"$2" ]]
+}
+
+# Never asks for a password: a private repo needs `gh auth login` first.
+github() {
+	if command -v gh >/dev/null; then
+		GIT_TERMINAL_PROMPT=0 git -c credential.helper='!gh auth git-credential' "$@"
+	else
+		GIT_TERMINAL_PROMPT=0 git "$@"
+	fi
+}
+
+have_bun() {
+	PATH="$PATH:$HOME/.bun/bin" # where .zshrc has it
+	command -v bun >/dev/null && return
+	printf '  install   bun\n'
+	# For a zsh user its installer appends to .zshrc, which is a link into this repo.
+	curl -fsSL https://bun.com/install | SHELL=/bin/sh bash >/dev/null && command -v bun >/dev/null
+}
+
+# checkout <repo>: sets DIR to a checkout of latekvo/<repo>, for plugin and tracked
+checkout() {
+	local d
+	NAME="$1" DIR=
+	for d in "$HOME/dev/personal/$1" "$HOME/dev/$1" "$HOME"/dev/*/"$1"; do
+		[[ -d "$d/.git" ]] && of_repo "$d" "$1" && DIR="$d" && break
+	done
+
+	if [[ -z "$DIR" ]]; then
+		DIR="$HOME/dev/personal/$1"
+		printf '  clone     %s\n' "${DIR#"$HOME/"}"
+		((linked++))
+		[[ $DRY -eq 1 ]] && return 1
+		if ! github clone -q "https://github.com/latekvo/$1.git" "$DIR"; then
+			printf '  FAILED    %s  (if the repo is private: gh auth login, then re-run)\n' "$1"
+			((linked--, conflict++))
+			return 1
+		fi
+	elif [[ $DRY -eq 0 ]] && ! github -C "$DIR" pull -q --ff-only 2>/dev/null; then
+		printf '  as is     %s  (could not be fast-forwarded)\n' "${DIR#"$HOME/"}"
+	fi
+
+	[[ $DRY -eq 0 && -f "$DIR/bun.lock" ]] || return 0
+	if ! have_bun || ! (cd "$DIR" && bun install --frozen-lockfile --silent); then
+		printf '  FAILED    %s  (bun install)\n' "$1"
+		((conflict++))
+	fi
+	return 0
+}
+
+tracked() { git -C "$DIR" ls-files -- "${@/#/:(glob)}"; }
+
+# plugin <file or folder in DIR> <path under $HOME>
+plugin() {
+	local dst="$HOME/$2" to
+	to="$(readlink "$dst")"
+	# A link into another checkout, such as a worktree being developed in, stays.
+	if [[ -n "$to" && "$to" != "$DIR/$1" && -e "$dst" ]] && of_repo "$(dirname "$to")" "$NAME"; then
+		((already++))
+		[[ $STATUS -eq 1 ]] && printf '  ok        %s  (from %s)\n' "$2" "${to#"$HOME/"}"
+		return
+	fi
+	# A copied folder holding nothing the checkout lacks.
+	if [[ -d "$dst" && ! -L "$dst" &&
+		-z "$(LC_ALL=C diff -rq "$DIR/$1" "$dst" | grep -vF "Only in $DIR/$1")" ]]; then
+		printf '  adopt     %s\n' "$2"
+		((adopted++))
+		[[ $DRY -eq 1 ]] || { rm -rf "$dst" && ln -s "$DIR/$1" "$dst"; }
+		return
+	fi
+	place "$DIR/$1" "$2"
+}
+
+# shellcheck source=plugins.sh
+. "$REPO/plugins.sh"
 
 # Entries of a Claude Code config dir that hold a login or run on one.
 claude_private() {
