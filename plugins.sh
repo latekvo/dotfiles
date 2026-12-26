@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Plugins that live in repos of their own. install.sh sources this and links them like the dotfiles.
 #
-#   checkout <repo>                         find or clone latekvo/<repo>, and update it
-#   tracked <pathspec>...                   its files matching these
+#   checkout <repo>                          find or clone latekvo/<repo>, and update it
+#   tracked <pathspec>...                    its files matching these
 #   plugin <path in it> <path under $HOME>   link a file or folder
 
 case "$(uname -s)" in
