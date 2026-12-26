@@ -13,6 +13,18 @@
           "callback_port": 3118,
           "redirect_uri": "http://localhost:3118/callback"
         }
+      },
+      "messenger": {
+        "type": "local",
+        "command": ["msgr", "mcp"],
+        "cwd": "/",
+        "pool": true
+      },
+      "linkedin": {
+        "type": "local",
+        "command": ["lnkd", "mcp"],
+        "cwd": "/",
+        "pool": true
       }
     }
   },

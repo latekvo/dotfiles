@@ -29,6 +29,28 @@ replaces a file rather than writing it in place (rather than editing through the
 link) leaves a real file where a symlink should be; re-running the installer
 restores it.
 
+## Plugins from other repos
+
+`plugins.sh` lists the plugins I keep in repos of their own. The installer clones those
+into `~/dev/personal`, or fast-forwards the checkout already under `~/dev`, and links
+the plugins like the dotfiles, so an edit in the checkout is live.
+
+| Repo | Installs |
+| --- | --- |
+| [oc-plugins](https://github.com/latekvo/oc-plugins) | OpenCode server and desktop (Rune) plugins, including ones added to it later |
+| [socialmedia-mcp](https://github.com/latekvo/socialmedia-mcp) | `msgr` and `lnkd`, which `opencode.json` runs as the `messenger` and `linkedin` MCP servers |
+| [tec-ops-ui](https://github.com/latekvo/tec-ops-ui) | the `instrument-ui` skill |
+| [Retile](https://github.com/latekvo/Retile) | window tiling for Hammerspoon (macOS) |
+
+[agent-visuals](https://github.com/latekvo/agent-visuals) is not listed: Claude Code
+installs it from `.claude/settings.json`.
+
+Left to do by hand on a new machine:
+
+1. `gh auth login` before `./install.sh`, for the private repos. Bun is installed if missing (needs `unzip`).
+2. In OpenCode, `/mcps` to sign in to Figma, Linear and Slack; in its desktop app, **Enable** for each plugin it asks about.
+3. `lnkd auth`, and a Facebook login for `msgr`: see the socialmedia-mcp README.
+
 ## Claude Code accounts
 
 `claude-argent`, `claude-gmail` and `claude-swm` each run on `~/.claude-<name>`. The
