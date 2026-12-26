@@ -196,7 +196,7 @@ checkout() {
 
 tracked() { git -C "$DIR" ls-files -- "${@/#/:(glob)}"; }
 
-# plugin <file in DIR> <path under $HOME>
+# plugin <file or folder in DIR> <path under $HOME>
 plugin() {
 	local dst="$HOME/$2" to
 	to="$(readlink "$dst")"
@@ -204,6 +204,14 @@ plugin() {
 	if [[ -n "$to" && "$to" != "$DIR/$1" && -e "$dst" ]] && of_repo "$(dirname "$to")" "$NAME"; then
 		((already++))
 		[[ $STATUS -eq 1 ]] && printf '  ok        %s  (from %s)\n' "$2" "${to#"$HOME/"}"
+		return
+	fi
+	# A copied folder holding nothing the checkout lacks.
+	if [[ -d "$dst" && ! -L "$dst" &&
+		-z "$(LC_ALL=C diff -rq "$DIR/$1" "$dst" | grep -vF "Only in $DIR/$1")" ]]; then
+		printf '  adopt     %s\n' "$2"
+		((adopted++))
+		[[ $DRY -eq 1 ]] || { rm -rf "$dst" && ln -s "$DIR/$1" "$dst"; }
 		return
 	fi
 	place "$DIR/$1" "$2"

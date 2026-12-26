@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Plugins that live in repos of their own. install.sh sources this and links them like the dotfiles.
 #
-#   checkout <repo>                    find or clone latekvo/<repo>, and update it
-#   tracked <pathspec>...              its files matching these
-#   plugin <file> <path under $HOME>   link one of them
+#   checkout <repo>                         find or clone latekvo/<repo>, and update it
+#   tracked <pathspec>...                   its files matching these
+#   plugin <path in it> <path under $HOME>   link a file or folder
 
 case "$(uname -s)" in
 Darwin) rune="Library/Application Support/rune-opencode" ;;
@@ -17,14 +17,10 @@ if checkout oc-plugins; then
 		plugin "$f" ".config/opencode/plugins/${p##*/}.ts"
 	done < <(tracked 'rune/*/index.ts')
 
-	# File by file, without the development files: the app loads every script and .json in the
-	# folder, node_modules included, and asks to enable the plugin again when one changes.
+	# As folders: the app skips a plugin.toml or script that is itself a link, without a word.
 	while IFS= read -r f; do
 		p="${f%/plugin.toml}"
-		while IFS= read -r f; do
-			case "$f" in */package.json | */tsconfig.json | */bun.lock) continue ;; esac
-			plugin "$f" "$rune/plugins/${f#rune/}"
-		done < <(tracked "$p/**")
+		plugin "$p" "$rune/plugins/${p##*/}"
 	done < <(tracked 'rune/*/plugin.toml')
 fi
 
@@ -38,9 +34,7 @@ fi
 
 # The instrument-ui skill.
 if checkout tec-ops-ui; then
-	while IFS= read -r f; do
-		plugin "$f" ".config/opencode/skills/instrument-ui/${f#skill/}"
-	done < <(tracked 'skill/**')
+	plugin skill .config/opencode/skills/instrument-ui
 fi
 
 # Window tiling for Hammerspoon.
