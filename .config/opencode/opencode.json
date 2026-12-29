@@ -13,6 +13,10 @@
           "callback_port": 3118,
           "redirect_uri": "http://localhost:3118/callback"
         }
+      },
+      "diplomat-remote-machines": {
+        "type": "local",
+        "command": ["sh", "-c", "exec node ~/dev/software/Diplomat/packages/remote-machines/src/mcp.js"]
       }
     }
   },
