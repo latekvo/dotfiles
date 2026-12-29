@@ -14,6 +14,12 @@
           "redirect_uri": "http://localhost:3118/callback"
         }
       },
+      "linkedin": {
+        "type": "local",
+        "command": ["lnkd", "mcp"],
+        "cwd": "/",
+        "pool": true
+      },
       "diplomat-remote-machines": {
         "type": "local",
         "command": ["sh", "-c", "exec node ~/dev/software/Diplomat/packages/remote-machines/src/mcp.js"]
@@ -25,7 +31,7 @@
       "settings": {
         "configDir": [
           "~/.claude-swm",
-          "~/.claude",
+          "~/.claude-argent",
           "~/.claude-gmail"
         ]
       }
