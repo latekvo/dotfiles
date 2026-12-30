@@ -22,7 +22,7 @@
       },
       "diplomat-remote-machines": {
         "type": "local",
-        "command": ["sh", "-c", "exec node ~/dev/software/Diplomat/packages/remote-machines/src/mcp.js"]
+        "command": ["sh", "-c", "d=~/dev/software/Diplomat-worktrees/linux-live; [ -d $d ] || d=~/dev/software/Diplomat; exec node $d/packages/remote-machines/src/mcp.js"]
       }
     }
   },
