@@ -1,10 +1,11 @@
 // Sends each new Claude Code (`claude-agent`) Opus session to the account in
 // `providers.claude-agent.settings.configDir` whose 7-day window resets soonest, so what it has
 // left is used before the reset wipes it. Each account gets a copy of the model with its own
-// `configDir`. A session keeps its account until that account runs out, and a refusal for a limit
-// retries on the next one. Conversations that started before routing keep the built-in rotation.
+// `configDir`. A session keeps its account until it compacts or the account runs out, and a request
+// refused for a limit or a missing login retries on the next one. Conversations that started before
+// routing keep the built-in rotation.
 import { Model, Plugin } from "@opencode/plugin/effect"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
@@ -16,18 +17,19 @@ const PROVIDER = "claude-agent"
 const BASES = ["opus"]
 // New sessions skip an account with less than this many percent of its week left; sessions already on it keep draining it.
 const MIN_LEFT = 5
-const FRESH_MS = 60_000
-// How long a reading outlives failed reads, and how long a refused account without a reading is skipped.
-const STALE_MS = 30 * 60_000
+const WEEK_MS = 7 * 24 * 60 * 60_000
+// The usage endpoint answers about one request per account every 2 minutes, and 429 to the rest.
+const POLL_MS = 5 * 60_000
+// How long a refused account is skipped when the error has no reset time.
 const REFUSED_MS = 30 * 60_000
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-// Claude Code's "You've hit your weekly limit · resets …" and opencode's "… limit reached … Resets at …".
-const LIMIT = /limit.*\breset/is
+// "You've hit your weekly limit · resets …", "… limit reached … Resets at …" and "… not logged in. Run `claude auth login` …".
+const REFUSED = /limit.*\breset|claude auth login/is
 
 interface Reading {
   readonly used: number
-  readonly resetsAt: number
-  /** Until when a window at 100% refuses requests. */
+  readonly resetsAt: number | null
+  /** When a window at 100% resets. */
   readonly blockedUntil: number
   readonly at: number
 }
@@ -35,8 +37,12 @@ interface Reading {
 interface Account {
   readonly dir: string
   readonly name: string
-  reading?: Reading
-  refusedUntil: number
+}
+
+interface State extends Account {
+  readonly reading?: Reading
+  readonly refusedUntil: number
+  readonly polledAt: number
 }
 
 const run = promisify(execFile)
@@ -44,8 +50,6 @@ const DEFAULT_DIR = path.join(homedir(), ".claude")
 let accounts: Account[] = []
 // Bases whose per-account copies exist in the current catalog.
 const ready = new Set<string>()
-let refreshing: Promise<void> | undefined
-let refreshedAt = 0
 
 // Same expansion as the provider's `configDirs`, so the keychain item names match Claude Code's.
 function expand(value: unknown) {
@@ -57,8 +61,7 @@ function expand(value: unknown) {
 const modelID = (base: string, account: Account) => `${base}-via-${account.name}`
 
 function routed(id: string) {
-  for (const base of BASES)
-    for (const account of accounts) if (modelID(base, account) === id) return { base, account }
+  for (const base of BASES) for (const account of accounts) if (modelID(base, account) === id) return { base, account }
 }
 
 async function token(dir: string): Promise<string | undefined> {
@@ -76,79 +79,119 @@ async function token(dir: string): Promise<string | undefined> {
   }
 }
 
-const time = (value: unknown) => (typeof value === "string" ? Date.parse(value) : NaN)
-
-async function read(account: Account) {
-  const now = Date.now()
-  try {
-    const bearer = await token(account.dir)
-    if (!bearer) throw new Error("no token")
-    const response = await fetch(USAGE_URL, {
-      headers: { Authorization: `Bearer ${bearer}`, "anthropic-beta": "oauth-2025-04-20" },
-      signal: AbortSignal.timeout(4000),
-    })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const usage = (await response.json()) as Record<string, any>
-    const week = usage.seven_day
-    if (typeof week?.utilization !== "number") throw new Error("no seven_day window")
-    let blockedUntil = 0
-    for (const window of Object.values(usage))
-      if (typeof window?.utilization === "number" && window.utilization >= 100)
-        blockedUntil = Math.max(blockedUntil, time(window.resets_at) || now + REFUSED_MS)
-    account.reading = { used: week.utilization, resetsAt: time(week.resets_at) || Infinity, blockedUntil, at: now }
-  } catch {
-    if (account.reading && now - account.reading.at > STALE_MS) account.reading = undefined
+async function usage(dir: string): Promise<Reading> {
+  const at = Date.now()
+  const bearer = await token(dir)
+  if (!bearer) throw new Error("not logged in")
+  const response = await fetch(USAGE_URL, {
+    headers: { Authorization: `Bearer ${bearer}`, "anthropic-beta": "oauth-2025-04-20" },
+    signal: AbortSignal.timeout(4000),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const windows = (await response.json()) as Record<string, any>
+  const week = windows.seven_day
+  if (typeof week?.utilization !== "number") throw new Error("no seven_day window")
+  // Other windows, like `extra_usage` (a monthly budget) or `seven_day_sonnet`, reach 100% without refusing Opus.
+  const full = [windows.five_hour, week, windows.seven_day_opus].filter((window) => window?.utilization >= 100)
+  return {
+    used: week.utilization,
+    resetsAt: Date.parse(week.resets_at) || null,
+    blockedUntil: Math.max(0, ...full.map((window) => Date.parse(window.resets_at) || at + REFUSED_MS)),
+    at,
   }
 }
 
-function refresh() {
-  refreshing ??= Promise.all(accounts.map(read)).then(() => {
-    refreshedAt = Date.now()
-    refreshing = undefined
-  })
-  return refreshing
+// The account's limits as Claude Code reported them with a reply.
+function reported(native: Record<string, any> | undefined, at: number): Reading | undefined {
+  const week = native?.rateLimit?.unifiedWindows?.seven_day
+  if (typeof week?.utilization !== "number") return
+  return { used: Math.round(week.utilization * 100), resetsAt: week.resetsAt * 1000 || null, blockedUntil: 0, at }
 }
 
-const out = (account: Account, now: number) =>
-  account.refusedUntil > now || (account.reading?.blockedUntil ?? 0) > now
+// An account idle since its weekly reset has a full week, which polling can't tell once its login token expires.
+function roll(reading: Reading, now: number): Reading {
+  if (!reading.resetsAt || reading.resetsAt > now) return reading
+  const weeks = Math.floor((now - reading.resetsAt) / WEEK_MS) + 1
+  return { ...reading, used: 0, resetsAt: reading.resetsAt + weeks * WEEK_MS }
+}
 
-// Soonest reset first among accounts with room, then accounts without a reading, then the nearly empty ones.
-function pick(now: number) {
-  const rank = (account: Account) =>
-    account.reading === undefined ? 1 : 100 - account.reading.used >= MIN_LEFT ? 0 : 2
-  return accounts
-    .filter((account) => !out(account, now))
+const BLOCKED = 3
+function rank({ reading }: State, now: number) {
+  if (!reading) return 1
+  if (reading.blockedUntil > now) return BLOCKED
+  return 100 - reading.used >= MIN_LEFT ? 0 : 2
+}
+
+// Soonest reset first among accounts with room, then accounts without a reading, the nearly empty ones, and the full
+// ones. Only a refusal rules an account out, because a reading can be wrong.
+function pick(states: State[], now: number) {
+  return states
+    .filter((state) => state.refusedUntil <= now)
     .sort(
       (a, b) =>
-        rank(a) - rank(b) ||
-        (rank(a) === 1 ? 0 : a.reading!.resetsAt - b.reading!.resetsAt) ||
-        accounts.indexOf(a) - accounts.indexOf(b),
+        rank(a, now) - rank(b, now) || (a.reading?.resetsAt ?? Infinity) - (b.reading?.resetsAt ?? Infinity) || 0,
     )[0]
 }
 
-const summary = () =>
-  accounts.map((account) => ({
-    account: account.name,
-    used: account.reading?.used,
-    resetsAt: Number.isFinite(account.reading?.resetsAt) ? new Date(account.reading!.resetsAt).toISOString() : undefined,
-    out: out(account, Date.now()),
+const iso = (time: number | null | undefined) => (time ? new Date(time).toISOString() : undefined)
+
+const summary = (states: State[], now: number) =>
+  states.map((state) => ({
+    account: state.name,
+    used: state.reading?.used,
+    resetsAt: iso(state.reading?.resetsAt),
+    readAt: iso(state.reading?.at),
+    out: state.refusedUntil > now || rank(state, now) === BLOCKED,
   }))
 
 export default Plugin.define({
   id: "local.claude-drain",
   effect: Effect.fn(function* (ctx) {
+    const scope = yield* Effect.scope
+
+    // opencode runs one copy of this module per open project, so they share what they know through storage.
+    const load = () =>
+      Effect.forEach(accounts, (account) =>
+        Effect.gen(function* () {
+          const reading = (yield* ctx.storage.get(`reading:${account.dir}`)) as Reading | undefined
+          return {
+            ...account,
+            reading: reading && roll(reading, Date.now()),
+            refusedUntil: Number((yield* ctx.storage.get(`refused:${account.dir}`)) ?? 0),
+            polledAt: Number((yield* ctx.storage.get(`polled:${account.dir}`)) ?? 0),
+          } satisfies State
+        }),
+      )
+
+    const save = Effect.fn(function* (account: Account, reading: Reading) {
+      const last = (yield* ctx.storage.get(`reading:${account.dir}`)) as Reading | undefined
+      if (!last || last.at < reading.at) yield* ctx.storage.set(`reading:${account.dir}`, { ...reading })
+    })
+
+    const poll = yield* Effect.gen(function* () {
+      const now = Date.now()
+      const due = (yield* load()).filter((state) => now - Math.max(state.reading?.at ?? 0, state.polledAt) >= POLL_MS)
+      for (const account of due) yield* ctx.storage.set(`polled:${account.dir}`, now)
+      yield* Effect.forEach(
+        due,
+        (account) =>
+          Effect.tryPromise({ try: () => usage(account.dir), catch: String }).pipe(
+            Effect.flatMap((reading) => save(account, reading)),
+            Effect.catch((error) =>
+              Effect.logWarning("claude-drain: no usage reading", { account: account.name, error }),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      )
+    }).pipe(Effect.cachedWithTTL("1 minute"))
+
     yield* ctx.model.transform((models) => {
       const dirs = expand(models.provider.get(PROVIDER)?.provider.settings?.configDir)
-      accounts = dirs.map(
-        (dir, index) =>
-          accounts.find((account) => account.dir === dir) ?? {
-            dir,
-            name: dirs.findIndex((other) => path.basename(other) === path.basename(dir)) === index
-              ? path.basename(dir).replace(/^\./, "")
-              : `${path.basename(dir).replace(/^\./, "")}-${index}`,
-            refusedUntil: 0,
-          },
-      )
+      accounts = dirs.map((dir, index) => {
+        const name = path.basename(dir).replace(/^\./, "")
+        const first = dirs.findIndex((other) => path.basename(other) === path.basename(dir)) === index
+        return { dir, name: first ? name : `${name}-${index}` }
+      })
       ready.clear()
       if (accounts.length < 2) return
       for (const base of BASES) {
@@ -174,30 +217,41 @@ export default Plugin.define({
         Effect.gen(function* () {
           const base = routed(evt.model.id)?.base ?? evt.model.id
           if (!ready.has(base)) return
-          // The first request waits for readings; later ones use what is there and refresh behind it.
-          if (refreshedAt === 0) yield* Effect.promise(refresh)
-          else if (Date.now() - refreshedAt > FRESH_MS) void refresh()
-          const messages = yield* ctx.session
-            .context({ sessionID: evt.sessionID })
-            .pipe(Effect.orElseSucceed(() => []))
+          const messages = yield* ctx.session.context({ sessionID: evt.sessionID }).pipe(Effect.orElseSucceed(() => []))
           let current: Account | undefined
           let history = false
-          for (const message of messages)
-            if (message.type === "assistant" && message.model.providerID === PROVIDER) {
-              history = true
-              current = routed(message.model.id)?.account ?? current
-            }
+          const readings = new Map<Account, Reading>()
+          for (const message of messages) {
+            if (message.type !== "assistant" || message.model.providerID !== PROVIDER) continue
+            history = true
+            const account = routed(message.model.id)?.account
+            if (!account) continue
+            current = account
+            const reading = reported(
+              message.native,
+              DateTime.toEpochMillis(message.time.completed ?? message.time.created),
+            )
+            if (reading) readings.set(account, reading)
+          }
+          for (const [account, reading] of readings) yield* save(account, reading)
           // Started before routing: leave it to the built-in rotation.
           if (!current && history) return
+          let states = yield* load()
+          if (states.every((state) => state.reading)) yield* poll.pipe(Effect.forkIn(scope))
+          else {
+            yield* poll
+            states = yield* load()
+          }
           const now = Date.now()
-          const account = current && !out(current, now) ? current : pick(now)
+          const own = states.find((state) => state.dir === current?.dir)
+          const account = own && own.refusedUntil <= now && rank(own, now) !== BLOCKED ? own : pick(states, now)
           if (!account) return
-          if (account !== current)
+          if (account !== own)
             yield* Effect.logInfo("claude-drain: session account", {
               sessionID: evt.sessionID,
-              from: current?.name,
+              from: own?.name,
               to: account.name,
-              accounts: summary(),
+              accounts: summary(states, now),
             })
           evt.model = Model.Ref.make({ ...evt.model, id: Model.ID.make(modelID(base, account)) })
         }),
@@ -209,12 +263,19 @@ export default Plugin.define({
       (evt) =>
         Effect.gen(function* () {
           const account = routed(evt.model.id)?.account
-          if (!account || !LIMIT.test(evt.error.message)) return
-          account.refusedUntil = Date.now() + REFUSED_MS
-          yield* Effect.promise(refresh)
-          const next = pick(Date.now())
-          yield* Effect.logInfo("claude-drain: limit refused", { from: account.name, to: next?.name })
-          if (next) evt.decision = { retry: true, delay: 0 }
+          if (!account || !REFUSED.test(evt.error.message)) return
+          const now = Date.now()
+          const until = now + Math.max(evt.error.retryAfterMs ?? REFUSED_MS, 60_000)
+          yield* ctx.storage.set(`refused:${account.dir}`, until)
+          const next = pick(yield* load(), now)
+          yield* Effect.logWarning("claude-drain: account refused", {
+            from: account.name,
+            to: next?.name,
+            until: iso(until),
+            error: evt.error.message,
+          })
+          // One try per account: a compaction can't change accounts, so it would be re-sent to this one 10 times.
+          if (next && evt.attempt <= accounts.length) evt.decision = { retry: true, delay: 0 }
         }),
       { providerID: PROVIDER },
     )
